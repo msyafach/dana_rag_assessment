@@ -204,27 +204,6 @@ async def _send_ask_settings() -> None:
 async def _ask_start() -> None:
     cl.user_session.set("history", [])
     await _send_ask_settings()
-    docs = service().metadata.list_documents()
-    if docs:
-        listing = "\n".join(
-            f"- **{d['filename']}** - {d['num_pages']} pages, {d['num_chunks']} chunks"
-            for d in docs
-        )
-        intro = f"Indexed documents:\n{listing}\n\nAsk a question about them."
-    else:
-        intro = (
-            f"No documents indexed yet. Open **{MANAGE}** in the sidebar "
-            "to upload some, or attach a file to a message."
-        )
-    provider = cl.user_session.get("provider")
-    await cl.Message(
-        content=(
-            "## Multimodal Document RAG\n"
-            "Docling - Chroma - DuckDB - LangGraph\n\n"
-            f"{intro}\n\n_LLM: `{provider}` (change it in the settings panel). "
-            f"Add or remove documents in **{MANAGE}** (sidebar)._"
-        )
-    ).send()
 
 
 def _source_elements(sources: list[dict]) -> tuple[list, str]:

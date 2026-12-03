@@ -195,3 +195,6 @@ body.rag-manage-open #root { visibility: hidden; }
   #rag-nav button.rag-item { justify-content: center; padding: 10px; }
   #rag-manage .rm-wrap { padding: 24px 16px 48px; }
 }
+
+/* Empty chat: no Chainlit logo, just the message box. */
+#welcome-screen img.logo { display: none; }
