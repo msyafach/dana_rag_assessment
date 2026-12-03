@@ -1,107 +1,104 @@
 # Multimodal Document RAG
 
-A local-first **Retrieval-Augmented Generation** system for complex documents
-(scanned regulations, reports with tables and figures). Documents are parsed by
-**Docling**'s layout model, indexed into **Chroma** (vectors) and **DuckDB**
-(metadata), and queried through a **LangGraph** workflow behind a **Chainlit**
-chat UI. The LLM can be switched at runtime between **Ollama**, **Gemini** and
-**DeepSeek**.
+Ask questions about your own documents and get answers that point back to the
+exact page they came from. It's built for the messy kind of document: scanned
+regulations, reports full of tables, PDFs with diagrams.
 
-## 1. Overview
+Everything runs locally by default. Docling parses the files, Chroma and DuckDB
+store them, LangGraph runs the question-answering flow, and Chainlit gives you
+a chat UI. For the LLM you can pick Ollama, Gemini or DeepSeek, and switch
+between them while the app is running.
 
-What it does:
+## 1. What it does
 
-- **Multimodal parsing**: Docling reconstructs the reading order, headings,
-  tables and figures of PDF / DOCX / PPTX / HTML / image files, and runs OCR
-  (RapidOCR, Latin script for Indonesian/English) on scanned pages, replacing
-  broken embedded text layers.
-- **Three chunk types**:
-  - **text**: structure-aware chunks from Docling's `HybridChunker`, prefixed
-    with their section headings
-  - **table**: each table as Markdown, with a cropped image of it
-  - **picture**: each figure's caption, the text found inside it (diagram
-    labels, chart axes) and a description written by a vision LLM
-    (`gemma4:e2b` via Ollama by default), with a cropped image of it
-- **Grounded answers with citations**: every answer cites numbered sources
-  (`[1]`, `[2]`, ...). In the UI each citation opens the passage plus the page,
-  table or figure image it came from.
-- **Conversational**: follow-up questions are rewritten into standalone
-  questions using the chat history before retrieval.
-- **Pluggable LLMs**: switch provider and model from the Chainlit settings
-  panel, with no restart.
-- **Traceable**: every document, chunk (page, headings, modality, image) and
-  query (answer, cited chunks, latency, model) is recorded in DuckDB.
+- **Reads documents the way a person would.** Docling works out the layout:
+  reading order, headings, tables and figures. Scanned pages get OCR, which
+  matters more than you'd think: the sample PDF I tested with had a broken
+  embedded text layer, and OCR gave much cleaner text.
+- **Handles more than text.** Tables are stored as Markdown. Figures are stored
+  with their caption, any text inside them (diagram labels, chart axes) and a
+  short description written by a vision model (`gemma4:e2b` on Ollama by
+  default), so a question about a chart can still find it.
+- **Shows its sources.** Every answer cites numbered sources (`[1]`, `[2]`, ...).
+  Click one in the UI to see the passage and a picture of the page, table or
+  figure it came from. If the answer isn't in the documents, it says so instead
+  of making something up.
+- **Understands follow-ups.** "What about the deadline?" gets rewritten into a
+  full question using the chat history before searching.
+- **Lets you manage documents from the UI.** Upload, re-index and delete files
+  from a separate *Manage documents* menu, no terminal needed.
+- **Keeps a record.** Documents, chunks (page, headings, type, image) and every
+  question asked (answer, sources, model, latency) are stored in DuckDB.
 
-### Architecture
+### How it fits together
 
 ![Architecture: Chainlit UI, LangGraph orchestrator, Docling, Chroma, DuckDB and the selectable LLM](assets/diagrams/architecture.png)
 
-The user asks questions and uploads files through Chainlit. The orchestrator
-parses files with Docling (raw files, parsed JSON and page/figure images go to
-the local file store), writes chunk vectors to Chroma and chunk metadata to
-DuckDB, then answers by embedding the question, retrieving context and
-prompting the selected LLM. Answers stream back with their sources.
+You talk to Chainlit. When you upload a file, it goes through Docling; the
+original, the parsed JSON and the page/figure images are kept under `data/`,
+the chunk vectors go into Chroma, and the chunk details go into DuckDB. When
+you ask something, the question is embedded, the closest chunks are pulled
+back, and the LLM writes an answer from them. The answer streams back to the
+chat along with its sources.
 
-LangGraph workflow (`src/rag/graph.py`):
+The question-answering part is a small LangGraph graph (`src/rag/graph.py`):
 
 ![LangGraph workflow: contextualize, retrieve, then generate or no_answer](assets/diagrams/langgraph-flow.png)
 
-| Node | Role |
-|------|------|
-| `contextualize` | Rewrites a follow-up into a standalone question (skipped on the first turn) |
-| `retrieve` | Top-k similarity search in Chroma (optionally limited to one document), joined with DuckDB metadata |
-| `generate` | Answers from the numbered context only, citing `[n]`, in the question's language |
-| `no_answer` | Fallback when nothing is retrieved |
+| Step | What happens |
+|------|--------------|
+| `contextualize` | Turns a follow-up into a standalone question. Skipped on the first message. |
+| `retrieve` | Finds the top matching chunks in Chroma (optionally within one document) and adds their details from DuckDB. |
+| `generate` | Answers using only those chunks, cites them as `[n]`, and replies in the language you asked in. |
+| `no_answer` | Used when nothing relevant was found. |
 
 ## 2. Tech stack
 
-| Layer | Technology | Notes |
-|-------|------------|-------|
-| Document parser | [Docling](https://github.com/docling-project/docling) | Layout analysis, reading order, TableFormer tables, RapidOCR, figure extraction, VLM figure descriptions |
-| UI | [Chainlit](https://chainlit.io) | Streaming chat, file upload, settings panel, citations with side panels |
-| Vector database | [Chroma](https://www.trychroma.com) | Persistent local store, cosine distance (`langchain-chroma`) |
-| Metadata store | [DuckDB](https://duckdb.org) | `documents`, `chunks`, `query_log` tables |
-| Orchestration | [LangChain](https://python.langchain.com) + [LangGraph](https://langchain-ai.github.io/langgraph/) | Prompts, model abstractions, stateful graph with streaming |
-| LLM | [Ollama](https://ollama.com) / [Gemini](https://ai.google.dev) / [DeepSeek](https://platform.deepseek.com) | Selectable at runtime |
-| Embeddings | `intfloat/multilingual-e5-small` (default, local) / Ollama / Gemini | Multilingual, works well for Indonesian |
+| Part | Tool | Why / notes |
+|------|------|-------------|
+| Parsing | [Docling](https://github.com/docling-project/docling) | Layout analysis, tables, OCR (RapidOCR), figure extraction and descriptions |
+| UI | [Chainlit](https://chainlit.io) | Streaming chat, file upload, settings panel, clickable sources |
+| Vector DB | [Chroma](https://www.trychroma.com) | Local and persistent, cosine similarity |
+| Metadata | [DuckDB](https://duckdb.org) | Tables for documents, chunks and the query log |
+| Orchestration | [LangChain](https://python.langchain.com) + [LangGraph](https://langchain-ai.github.io/langgraph/) | Prompts and model wrappers, plus the graph above |
+| LLM | [Ollama](https://ollama.com), [Gemini](https://ai.google.dev), [DeepSeek](https://platform.deepseek.com) | Pick one in the UI |
+| Embeddings | `intfloat/multilingual-e5-small` | Runs locally and handles Indonesian well. Ollama or Gemini embeddings also work. |
 | Tooling | Python 3.11, [uv](https://docs.astral.sh/uv/), pytest | |
 
-### Project layout
+Where things live:
 
 ```
-app.py                  Chainlit entry point
-chainlit.md             UI welcome page
+app.py                  Chainlit app (both menus)
 src/rag/
-  config.py             Settings (env / .env)
-  parsing.py            Docling conversion + text/table/picture chunking
-  ingest.py             raw file → Docling → Chroma + DuckDB
-  vector_store.py       Chroma wrapper
-  metadata_store.py     DuckDB schema and queries
-  providers.py          LLM and embedding factories (Ollama / Gemini / DeepSeek)
-  graph.py              LangGraph workflow
-  service.py            High-level ask / stream API used by the UI and CLI
-scripts/
-  ingest.py             CLI ingestion
-  ask.py                CLI question answering
-tests/                  pytest suite (no network or models needed)
-docs/                   Your own documents to ingest (git-ignored)
-assets/diagrams/        Diagram sources (HTML, diagram-design) and PNG exports
+  config.py             settings, read from .env
+  parsing.py            Docling conversion and chunking (text, tables, figures)
+  ingest.py             file -> Docling -> Chroma + DuckDB; re-index and delete
+  vector_store.py       Chroma
+  metadata_store.py     DuckDB
+  providers.py          LLM and embedding setup (Ollama / Gemini / DeepSeek)
+  graph.py              the LangGraph flow
+  service.py            ask/stream API used by the UI and the CLI
+scripts/                ingest.py and ask.py for the command line
+tests/                  unit tests (no network or models needed)
+assets/diagrams/        the diagrams above (HTML source + PNG)
+docs/                   put your own documents here (git-ignored)
 ```
 
 ## 3. Setup and testing
 
-### Prerequisites
+### What you need
 
 - Python 3.11 and [uv](https://docs.astral.sh/uv/getting-started/installation/)
 - At least one LLM:
-  - **Ollama** (local): install from [ollama.com](https://ollama.com), then pull a
-    chat model. The default is Gemma 4 E2B: `ollama pull gemma4:e2b` (any other model works via `OLLAMA_MODEL`)
-  - **Gemini**: an API key from [Google AI Studio](https://aistudio.google.com/apikey)
-  - **DeepSeek**: an API key from [platform.deepseek.com](https://platform.deepseek.com)
+  - **Ollama** (local, free): install it from [ollama.com](https://ollama.com),
+    then run `ollama pull gemma4:e2b`. That's the default model; any other chat
+    model works too, just set `OLLAMA_MODEL`.
+  - **Gemini**: get an API key from [Google AI Studio](https://aistudio.google.com/apikey).
+  - **DeepSeek**: get an API key from [platform.deepseek.com](https://platform.deepseek.com).
 
-The first ingestion downloads Docling's layout/table models, RapidOCR weights and
-the embedding model (about 1 GB in total). After that everything except the
-Gemini and DeepSeek calls runs offline.
+The first time you ingest something, it downloads Docling's models, the OCR
+weights and the embedding model (about 1 GB). After that it works offline,
+except for Gemini and DeepSeek calls, of course.
 
 ### Install
 
@@ -109,50 +106,81 @@ Gemini and DeepSeek calls runs offline.
 git clone https://github.com/msyafach/dana_rag_assessment.git
 cd dana_rag_assessment
 uv sync
-cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
+cp .env.example .env        # on Windows PowerShell: Copy-Item .env.example .env
 ```
 
-Edit `.env`: set `OLLAMA_MODEL` to a model you have pulled, and/or add
-`GOOGLE_API_KEY` / `DEEPSEEK_API_KEY`. A provider shows up in the UI only when
-its key is set (Ollama is always listed). See `.env.example` for every option.
+Open `.env` and set `OLLAMA_MODEL` to a model you've pulled, and/or paste in
+`GOOGLE_API_KEY` or `DEEPSEEK_API_KEY`. Gemini and DeepSeek only show up in the
+UI once their key is set. Everything else in `.env.example` has a sensible
+default.
 
-### Run the unit tests
+### Run the tests
 
 ```bash
 uv run pytest -v
 ```
 
-The tests cover the DuckDB store, the LangGraph routing (with a fake LLM and a
-stubbed retriever) and the provider factory. They need no network and no models.
+These check the DuckDB store, the graph's routing (with a fake LLM), the model
+setup, and re-indexing and deleting. They don't need Ollama or internet.
 
-### Ingest a document
+### Add a document
 
-No documents ship with the repository. You can ingest from the UI (see
-**Manage documents** below) or from the command line. For the CLI, put the file
-in `docs/` (the folder is git-ignored); the examples below call it
-`dokumen-contoh.pdf`:
+The repo doesn't include any documents, so bring your own. The easiest way is
+the UI (next section). If you'd rather use the terminal, drop the file into a
+`docs/` folder and point the script at it. I'll use `dokumen-contoh.pdf` as the
+example name:
 
 ```bash
-mkdir docs                  # then copy your file to docs/dokumen-contoh.pdf
+mkdir docs
+# copy your PDF into docs/ and name it dokumen-contoh.pdf, then:
 uv run python scripts/ingest.py docs/dokumen-contoh.pdf
-uv run python scripts/ingest.py docs/          # or every supported file in the folder
 ```
 
-Ingestion writes:
+You can also pass the whole folder (`scripts/ingest.py docs/`) to ingest
+everything in it.
 
-- `data/raw/`: copy of the original file
-- `data/parsed/<doc_id>.json` and `.md`: the Docling document
-- `data/images/<doc_id>/`: page renders, table and figure crops
-- `data/chroma/`: vectors
-- `data/metadata.duckdb`: documents, chunks, query log
+A heads-up on speed: scanned PDFs spend most of their time in OCR. A 14-page
+scan took me about 3 to 8 minutes on a laptop CPU. Running the script again on
+the same file is instant because it's skipped. Use `--force` to rebuild the
+index from the saved parse (seconds), or `--reparse` to run Docling again
+(needed if you change the OCR or figure settings).
 
-Scanned PDFs are dominated by OCR: a 14-page scan took about 3-8 minutes on a
-laptop CPU. Re-running skips files that are already indexed
-(matched by SHA-256). `--force` re-indexes from the cached Docling parse in
-`data/parsed/` (seconds); `--reparse` runs Docling again (needed after changing
-OCR or figure-description settings).
+Everything ends up under `data/`: the original file, Docling's output
+(`.json` and `.md`), page and figure images, the Chroma index and the DuckDB
+file.
 
-### Ask from the command line
+### Use the chat UI
+
+```bash
+uv run chainlit run app.py -w
+```
+
+Then open http://localhost:8000. The menu at the top left has two modes.
+
+**Manage documents**: this is where you add and remove files.
+
+- Click **Upload documents** and pick one or more files (PDF, DOCX, PPTX,
+  HTML, Markdown or images, up to 100 MB each).
+- While it works, the *Tasks* panel shows each file's status, and each file
+  gets a small log of what's happening (parsing, embedding, saving).
+- The table lists what's indexed. Each document has a **Re-index** button
+  (quick, reuses the saved parse) and a **Delete** button (asks first, then
+  removes it from the index and deletes its files from `data/`).
+- The gear icon has a few ingestion options: re-index files that are already
+  in, run Docling again, describe figures with the vision model, and force
+  full-page OCR. They only apply to your current session.
+
+**Ask documents**: this is the chat.
+
+- Ask something, e.g. *"Siapa yang wajib menyediakan sarana pengaduan?"*
+- Click a citation like `[1]` to see the passage and its page.
+- Try a follow-up like *"Bagaimana mekanismenya?"* to see the history-aware
+  rewriting.
+- The gear icon lets you switch LLM provider or model, or limit the search to
+  one document.
+- You can also attach a file to any message and it'll be indexed on the spot.
+
+### Ask from the terminal
 
 ```bash
 uv run python scripts/ask.py "Apa yang dimaksud dengan pengaduan?"
@@ -160,70 +188,37 @@ uv run python scripts/ask.py "Bagaimana pengelola wajib memberikan pelayanan?" -
 uv run python scripts/ask.py "Apa yang dimaksud dengan pengaduan?" --provider gemini
 ```
 
-### Run the chat UI
+### Questions to try
+
+I tested with Perpres No. 76/2013 (Presidential Regulation on public service
+complaint management, a 14-page scan). If you use the same file, these are the
+answers to expect:
+
+| Question | What a good answer says |
+|----------|-------------------------|
+| Apa yang dimaksud dengan pengaduan? | The definition in Article 1: a complaint about service that doesn't meet the service standard |
+| Apa saja kewajiban penyelenggara dalam pengelolaan pengaduan? | Article 2(2), points a-f: announce who handles complaints, explain the procedure, receive and resolve complaints, ... |
+| Bagaimana pengelola wajib memberikan pelayanan? | Article 13: with empathy, quickly, free of charge, keeping the reporter's identity confidential, ... |
+| Kapan Peraturan Presiden ini ditetapkan dan oleh siapa? | In Jakarta on 6 December 2013, by President Susilo Bambang Yudhoyono |
+| Apa saja asas pengelolaan pengaduan? | The regulation doesn't list any, so the assistant should say that rather than invent some |
+
+### Peeking at the data
+
+To see what's in DuckDB:
 
 ```bash
-uv run chainlit run app.py -w
+uv run python -c "import duckdb; print(duckdb.connect('data/metadata.duckdb', read_only=True).sql('select filename, num_pages, num_chunks from documents'))"
 ```
 
-Open http://localhost:8000. The menu at the top left switches between two
-modes:
+DuckDB only lets one process write at a time, so stop the Chainlit app before
+running the CLI ingest script (or just ingest through the UI).
 
-**Manage documents** (ingestion)
+### Good to know
 
-1. Click **Upload documents** and pick one or more files (PDF, DOCX, PPTX,
-   HTML, Markdown or images, up to 100 MB each), e.g. `dokumen-contoh.pdf`.
-2. Each file runs through Docling, Chroma and DuckDB. The *Tasks* panel shows
-   per-file status, and each file's step lists the stages with timestamps
-   (saving, parsing, chunking, embedding, metadata).
-3. The **Indexed documents** table lists pages, chunks, tables and figures per
-   document. Each row has **Re-index** (rebuilds from the stored original,
-   reusing the cached parse) and **Delete** (asks for confirmation, then removes
-   vectors, metadata and the files in `data/`).
-4. Ingestion options are in the settings panel (gear icon): re-index files that
-   are already indexed, re-run Docling, describe figures with the vision LLM,
-   and force full-page OCR. They apply to this session only.
-
-**Ask documents** (chat)
-
-1. Ask a question about the indexed documents, for example
-   *"Siapa yang wajib menyediakan sarana pengaduan?"*
-2. Click a citation such as `[1]` to see the source passage and its page image.
-3. Ask a follow-up, for example *"Bagaimana mekanismenya?"*, to check that
-   history-aware rewriting works.
-4. Open the settings panel (gear icon) to switch the LLM provider or model, or
-   to limit the search to one document.
-5. You can also attach a file to any message to index it on the fly.
-
-The example questions come from the document this project was tested with:
-Presidential Regulation (Perpres) No. 76/2013 on public service complaint
-management, a 14-page scanned PDF, saved as `docs/dokumen-contoh.pdf`. With
-that file, expect:
-
-| Question | Expected (from the regulation) |
-|----------|--------------------------------|
-| Apa yang dimaksud dengan pengaduan? | Definition in Article 1 (complaint about service not meeting the service standard) |
-| Apa saja kewajiban penyelenggara dalam pengelolaan pengaduan? | Article 2(2) a-f: announce the handler's office, socialise procedures, receive and resolve complaints, ... |
-| Bagaimana pengelola wajib memberikan pelayanan? | Article 13: empathetic, fast, free of charge, confidential, professional, ... |
-| Kapan Peraturan Presiden ini ditetapkan dan oleh siapa? | Jakarta, 6 December 2013, President Susilo Bambang Yudhoyono |
-| Apa saja asas pengelolaan pengaduan? | Not stated in the regulation: the assistant should say so rather than invent an answer |
-
-### Inspect the metadata store
-
-```bash
-uv run python -c "import duckdb; c=duckdb.connect('data/metadata.duckdb', read_only=True); print(c.sql('select filename,num_pages,num_chunks from documents')); print(c.sql('select modality,count(*) from chunks group by 1')); print(c.sql('select question,model,latency_ms from query_log order by id desc limit 5'))"
-```
-
-DuckDB allows only one writing process at a time, so stop the Chainlit app
-before running the CLI ingestion (or ingest through the UI instead).
-
-### Configuration notes
-
-- **Changing the embedding model** requires re-indexing: delete `data/` and ingest again.
-- **Figure descriptions** (`DOCLING_PICTURE_DESCRIPTION`, on by default): a
-  vision model behind any OpenAI-compatible endpoint (Ollama's `/v1` with
-  `gemma4:e2b` by default) describes every figure larger than 5% of the page,
-  so charts and diagrams become searchable. Small logos and emblems are skipped.
-  Set it to `false` if no vision model is available.
-- **GPU**: Docling and the embedding model use CUDA automatically when a
-  CUDA-enabled PyTorch is installed; CPU works, just slower.
+- **Changing the embedding model?** You'll need to re-index: delete `data/` and
+  ingest again. Vectors from different models don't mix.
+- **No vision model?** Set `DOCLING_PICTURE_DESCRIPTION=false`. Figures are then
+  indexed by their caption and inner text only. When it's on, only figures
+  bigger than 5% of the page are described, so logos and stamps are skipped.
+- **GPU**: Docling and the embedding model use CUDA if you have a CUDA build of
+  PyTorch. CPU works fine, it's just slower.
