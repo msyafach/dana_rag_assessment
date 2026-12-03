@@ -1,8 +1,8 @@
 """Ingest one or more documents from the command line.
 
-    uv run python scripts/ingest.py "docs/Perpres 76 2013.pdf"
+    uv run python scripts/ingest.py docs/dokumen-contoh.pdf
     uv run python scripts/ingest.py some_folder/     # every supported file in a folder
-    uv run python scripts/ingest.py "docs/Perpres 76 2013.pdf" --force
+    uv run python scripts/ingest.py docs/dokumen-contoh.pdf --force
 """
 
 from __future__ import annotations

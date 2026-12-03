@@ -34,24 +34,17 @@ What it does:
 
 ### Architecture
 
-```
-            upload / ask                     ┌──────────────────────────────┐
-  User ───────────────────▶  Chainlit UI ───▶│   LangGraph RAG workflow      │
-       ◀── streamed answer   (app.py)        │ contextualize → retrieve →    │
-           + cited sources                   │ generate | no_answer          │
-                                             └──────┬───────────┬───────────┘
-                                                    │           │
-                                        vectors     ▼           ▼   chunk metadata,
-                                             ┌──────────┐ ┌───────────┐ query log
-                                             │  Chroma  │ │  DuckDB   │
-                                             └──────────┘ └───────────┘
-  Ingestion:                                       ▲           ▲
-  file ─▶ data/raw ─▶ Docling (layout, OCR, tables, figures) ─▶ chunks ─┘
-                      └─▶ data/parsed/*.json|.md, data/images/*.png
-  LLM: Ollama | Gemini | DeepSeek       Embeddings: multilingual-e5 (local) | Ollama | Gemini
-```
+![Architecture: Chainlit UI, LangGraph orchestrator, Docling, Chroma, DuckDB and the selectable LLM](assets/diagrams/architecture.png)
+
+The user asks questions and uploads files through Chainlit. The orchestrator
+parses files with Docling (raw files, parsed JSON and page/figure images go to
+the local file store), writes chunk vectors to Chroma and chunk metadata to
+DuckDB, then answers by embedding the question, retrieving context and
+prompting the selected LLM. Answers stream back with their sources.
 
 LangGraph workflow (`src/rag/graph.py`):
+
+![LangGraph workflow: contextualize, retrieve, then generate or no_answer](assets/diagrams/langgraph-flow.png)
 
 | Node | Role |
 |------|------|
@@ -91,7 +84,8 @@ scripts/
   ingest.py             CLI ingestion
   ask.py                CLI question answering
 tests/                  pytest suite (no network or models needed)
-docs/                   Sample documents (Perpres No. 76/2013)
+docs/                   Your own documents to ingest (git-ignored)
+assets/diagrams/        Diagram sources (HTML, diagram-design) and PNG exports
 ```
 
 ## 3. Setup and testing
@@ -131,14 +125,19 @@ uv run pytest -v
 The tests cover the DuckDB store, the LangGraph routing (with a fake LLM and a
 stubbed retriever) and the provider factory. They need no network and no models.
 
-### Ingest the sample document
+### Ingest a document
+
+No documents ship with the repository. Put the file you want to query in
+`docs/` (the folder is git-ignored); the examples below call it
+`dokumen-contoh.pdf`:
 
 ```bash
-uv run python scripts/ingest.py "docs/Perpres 76 2013.pdf"
+mkdir docs                  # then copy your file to docs/dokumen-contoh.pdf
+uv run python scripts/ingest.py docs/dokumen-contoh.pdf
+uv run python scripts/ingest.py docs/          # or every supported file in the folder
 ```
 
-This parses `docs/Perpres 76 2013.pdf` (Presidential Regulation No. 76/2013 on
-public service complaint management, a 14-page scanned document), and writes:
+Ingestion writes:
 
 - `data/raw/`: copy of the original file
 - `data/parsed/<doc_id>.json` and `.md`: the Docling document
@@ -146,8 +145,8 @@ public service complaint management, a 14-page scanned document), and writes:
 - `data/chroma/`: vectors
 - `data/metadata.duckdb`: documents, chunks, query log
 
-The PDF is a 14-page scan, so OCR dominates: expect roughly 5-8 minutes on a
-laptop CPU the first time. Re-running skips files that are already indexed
+Scanned PDFs are dominated by OCR: a 14-page scan took about 3-8 minutes on a
+laptop CPU. Re-running skips files that are already indexed
 (matched by SHA-256). `--force` re-indexes from the cached Docling parse in
 `data/parsed/` (seconds); `--reparse` runs Docling again (needed after changing
 OCR or figure-description settings).
@@ -155,9 +154,9 @@ OCR or figure-description settings).
 ### Ask from the command line
 
 ```bash
-uv run python scripts/ask.py "Apa yang dimaksud dengan pengaduan menurut Perpres 76 Tahun 2013?"
-uv run python scripts/ask.py "Berapa lama jangka waktu penyelesaian pengaduan?" --show-context
-uv run python scripts/ask.py "What is the role of the Ombudsman?" --provider gemini
+uv run python scripts/ask.py "Apa yang dimaksud dengan pengaduan?"
+uv run python scripts/ask.py "Bagaimana pengelola wajib memberikan pelayanan?" --show-context
+uv run python scripts/ask.py "Apa yang dimaksud dengan pengaduan?" --provider gemini
 ```
 
 ### Run the chat UI
@@ -168,7 +167,7 @@ uv run chainlit run app.py -w
 
 Open http://localhost:8000, then:
 
-1. Ask a question about the indexed Perpres, for example
+1. Ask a question about the indexed document, for example
    *"Siapa yang wajib menyediakan sarana pengaduan?"*
 2. Click a citation such as `[1]` to see the source passage and its page image.
 3. Ask a follow-up, for example *"Bagaimana mekanismenya?"*, to check that
@@ -177,7 +176,10 @@ Open http://localhost:8000, then:
    to limit the search to one document.
 5. Attach another PDF/DOCX/PPTX/image to a message to index it on the fly.
 
-Suggested questions for the sample document:
+The example questions come from the document this project was tested with:
+Presidential Regulation (Perpres) No. 76/2013 on public service complaint
+management, a 14-page scanned PDF, saved as `docs/dokumen-contoh.pdf`. With
+that file, expect:
 
 | Question | Expected (from the regulation) |
 |----------|--------------------------------|
