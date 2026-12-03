@@ -36,6 +36,12 @@ manage_api.mount(fastapi_app)
 
 MANAGE = "Manage documents"  # the sidebar menu label
 ALL_DOCS = "All documents"
+# What each LangGraph node did, in plain words, for the step shown above an answer.
+STEP_NOTES = {
+    "contextualize": "Read your question together with the earlier messages",
+    "generate": "Wrote the answer from those passages",
+    "no_answer": "Nothing in the documents answers this, so no answer was made up",
+}
 
 _service: RAGService | None = None
 
@@ -256,20 +262,37 @@ async def _answer(question: str) -> None:
     out = cl.Message(content="")
     final = None
     try:
-        async with cl.Step(name="RAG pipeline (LangGraph)", type="run") as step:
-            step.input = question
-            trace = []
+        # The step header shows just its name (Chainlit's "Using"/"Used" prefix is
+        # blanked in .chainlit/translations/en-US.json), so the name is a sentence.
+        async with cl.Step(name="Looking through your documents", type="run") as step:
+            notes: list[str] = []
+            found = 0
+
+            async def note(text: str) -> None:
+                notes.append(text)
+                step.output = "\n".join(f"- {n}" for n in notes)
+                await step.update()
+
             async for kind, payload in service().astream(
                 question, to_history(turns), provider, model, doc_ids
             ):
-                if kind == "step":
-                    trace.append(payload)
-                    step.output = " -> ".join(trace)
-                    await step.update()
+                if kind == "step" and payload in STEP_NOTES:
+                    if payload != "contextualize" or turns:  # nothing to rewrite on turn one
+                        await note(STEP_NOTES[payload])
+                elif kind == "sources":
+                    found = len(payload)
+                    await note(
+                        f"Found {found} passage{'s' if found != 1 else ''} that look relevant"
+                        if found else "Didn't find anything relevant"
+                    )
                 elif kind == "token":
                     await out.stream_token(payload)
                 elif kind == "final":
                     final = payload
+            step.name = (
+                f"Read {found} passage{'s' if found != 1 else ''} from your documents"
+                if found else "Looked through your documents"
+            )
     except Exception as exc:
         await cl.Message(content=f"Error from `{provider}`: `{exc}`").send()
         return
