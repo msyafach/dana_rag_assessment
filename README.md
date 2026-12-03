@@ -26,7 +26,7 @@ between them while the app is running.
 - **Understands follow-ups.** "What about the deadline?" gets rewritten into a
   full question using the chat history before searching.
 - **Lets you manage documents from the UI.** Upload, re-index and delete files
-  from a separate *Manage documents* menu, no terminal needed.
+  from the *Manage documents* menu in the sidebar, no terminal needed.
 - **Keeps a record.** Documents, chunks (page, headings, type, image) and every
   question asked (answer, sources, model, latency) are stored in DuckDB.
 
@@ -155,7 +155,9 @@ file.
 uv run chainlit run app.py -w
 ```
 
-Then open http://localhost:8000. The menu at the top left has two modes.
+Then open http://localhost:8000. The sidebar on the left has two menus:
+**Chat** and **Manage documents**. If you switch while a chat has messages,
+the app asks before clearing it.
 
 **Manage documents**: this is where you add and remove files.
 
@@ -170,7 +172,7 @@ Then open http://localhost:8000. The menu at the top left has two modes.
   in, run Docling again, describe figures with the vision model, and force
   full-page OCR. They only apply to your current session.
 
-**Ask documents**: this is the chat.
+**Chat**: this is where you ask questions.
 
 - Ask something, e.g. *"Siapa yang wajib menyediakan sarana pengaduan?"*
 - Click a citation like `[1]` to see the passage and its page.

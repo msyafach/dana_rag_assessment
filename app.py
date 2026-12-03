@@ -1,8 +1,8 @@
 """Chainlit UI for the multimodal document RAG.
 
-Two menus (chat profiles, picked at the top of the page):
+Two menus, shown as a left sidebar (public/sidebar.js drives Chainlit chat profiles):
 
-* Ask documents     - chat with the indexed documents (streaming, cited sources)
+* Chat              - chat with the indexed documents (streaming, cited sources)
 * Manage documents  - upload and ingest files, re-index or delete documents
 
 Run:  uv run chainlit run app.py -w
@@ -34,7 +34,7 @@ from rag.ingest import (  # noqa: E402
 from rag.providers import available_providers, default_model  # noqa: E402
 from rag.service import RAGService  # noqa: E402
 
-PROFILE_ASK = "Ask documents"
+PROFILE_ASK = "Chat"  # must match the labels in public/sidebar.js
 PROFILE_MANAGE = "Manage documents"
 ALL_DOCS = "All documents"
 UPLOAD_ACCEPT = {
@@ -112,7 +112,7 @@ async def on_message(message: cl.Message) -> None:
         if not files:
             await cl.Message(
                 content="This is the document manager: use the buttons below or attach files "
-                f"to a message. Switch to **{PROFILE_ASK}** at the top of the page to chat."
+                f"to a message. Pick **{PROFILE_ASK}** in the sidebar to ask questions."
             ).send()
         await _send_document_table()
         return
@@ -431,7 +431,7 @@ async def _ask_start() -> None:
         intro = f"Indexed documents:\n{listing}\n\nAsk a question about them."
     else:
         intro = (
-            f"No documents indexed yet. Open **{PROFILE_MANAGE}** at the top of the page "
+            f"No documents indexed yet. Open **{PROFILE_MANAGE}** in the sidebar "
             "to upload some, or attach a file to a message."
         )
     provider = cl.user_session.get("provider")
@@ -440,7 +440,7 @@ async def _ask_start() -> None:
             "## Multimodal Document RAG\n"
             "Docling - Chroma - DuckDB - LangGraph\n\n"
             f"{intro}\n\n_LLM: `{provider}` (change it in the settings panel). "
-            f"Add or remove documents in **{PROFILE_MANAGE}**._"
+            f"Add or remove documents in **{PROFILE_MANAGE}** (sidebar)._"
         )
     ).send()
 
