@@ -112,6 +112,10 @@ class MetadataStore:
         rows = self._query("SELECT * FROM documents WHERE sha256 = ?", [sha256])
         return rows[0] if rows else None
 
+    def get_document(self, doc_id: str) -> dict[str, Any] | None:
+        rows = self._query("SELECT * FROM documents WHERE doc_id = ?", [doc_id])
+        return rows[0] if rows else None
+
     def list_documents(self) -> list[dict[str, Any]]:
         return self._query("SELECT * FROM documents ORDER BY ingested_at DESC")
 

@@ -127,8 +127,9 @@ stubbed retriever) and the provider factory. They need no network and no models.
 
 ### Ingest a document
 
-No documents ship with the repository. Put the file you want to query in
-`docs/` (the folder is git-ignored); the examples below call it
+No documents ship with the repository. You can ingest from the UI (see
+**Manage documents** below) or from the command line. For the CLI, put the file
+in `docs/` (the folder is git-ignored); the examples below call it
 `dokumen-contoh.pdf`:
 
 ```bash
@@ -165,16 +166,34 @@ uv run python scripts/ask.py "Apa yang dimaksud dengan pengaduan?" --provider ge
 uv run chainlit run app.py -w
 ```
 
-Open http://localhost:8000, then:
+Open http://localhost:8000. The menu at the top left switches between two
+modes:
 
-1. Ask a question about the indexed document, for example
+**Manage documents** (ingestion)
+
+1. Click **Upload documents** and pick one or more files (PDF, DOCX, PPTX,
+   HTML, Markdown or images, up to 100 MB each), e.g. `dokumen-contoh.pdf`.
+2. Each file runs through Docling, Chroma and DuckDB. The *Tasks* panel shows
+   per-file status, and each file's step lists the stages with timestamps
+   (saving, parsing, chunking, embedding, metadata).
+3. The **Indexed documents** table lists pages, chunks, tables and figures per
+   document. Each row has **Re-index** (rebuilds from the stored original,
+   reusing the cached parse) and **Delete** (asks for confirmation, then removes
+   vectors, metadata and the files in `data/`).
+4. Ingestion options are in the settings panel (gear icon): re-index files that
+   are already indexed, re-run Docling, describe figures with the vision LLM,
+   and force full-page OCR. They apply to this session only.
+
+**Ask documents** (chat)
+
+1. Ask a question about the indexed documents, for example
    *"Siapa yang wajib menyediakan sarana pengaduan?"*
 2. Click a citation such as `[1]` to see the source passage and its page image.
 3. Ask a follow-up, for example *"Bagaimana mekanismenya?"*, to check that
    history-aware rewriting works.
 4. Open the settings panel (gear icon) to switch the LLM provider or model, or
    to limit the search to one document.
-5. Attach another PDF/DOCX/PPTX/image to a message to index it on the fly.
+5. You can also attach a file to any message to index it on the fly.
 
 The example questions come from the document this project was tested with:
 Presidential Regulation (Perpres) No. 76/2013 on public service complaint

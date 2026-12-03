@@ -7,11 +7,12 @@ import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from langchain_core.documents import Document
 
 from . import vector_store
-from .config import get_settings
+from .config import Settings, get_settings
 from .metadata_store import ChunkRecord, DocumentRecord, MetadataStore
 from .parsing import file_sha256, parse_document
 from .providers import embedding_model_name
@@ -36,35 +37,57 @@ def get_metadata_store() -> MetadataStore:
     return MetadataStore(get_settings().duckdb_path)
 
 
+ProgressFn = Callable[[str], None]
+
+
 def ingest_file(
     path: Path | str,
     metadata: MetadataStore | None = None,
     force: bool = False,
     reparse: bool = False,
+    settings: Settings | None = None,
+    progress: ProgressFn | None = None,
+    display_name: str | None = None,
 ) -> IngestResult:
     """Index a file. ``force`` re-indexes an already known file (reusing the cached
-    Docling parse); ``reparse`` also re-runs Docling (implies ``force``)."""
+    Docling parse); ``reparse`` also re-runs Docling (implies ``force``).
+
+    ``settings`` overrides parsing options for this run (e.g. figure descriptions),
+    ``progress`` receives a short message at each stage, and ``display_name`` is
+    the name shown to users (defaults to the file name)."""
     force = force or reparse
-    s = get_settings()
+    s = settings or get_settings()
+    report = progress or (lambda _msg: None)
     path = Path(path)
-    if path.suffix.lower() not in SUPPORTED_SUFFIXES:
-        raise ValueError(f"Unsupported file type: {path.suffix}")
+    name = display_name or path.name
+    suffix = Path(name).suffix.lower() or path.suffix.lower()
+    if suffix not in SUPPORTED_SUFFIXES:
+        raise ValueError(f"Unsupported file type: {suffix or name}")
     metadata = metadata or get_metadata_store()
 
     sha = file_sha256(path)
     existing = metadata.get_document_by_hash(sha)
     if existing and not force:
         log.info("Skipping %s (already ingested as %s)", path.name, existing["doc_id"])
+        report("Already indexed, skipped")
         return IngestResult(existing["doc_id"], existing["filename"], skipped=True,
                             num_pages=existing["num_pages"], num_chunks=existing["num_chunks"])
 
     t0 = time.perf_counter()
-    raw_path = s.raw_dir / f"{sha[:16]}{path.suffix.lower()}"
+    report("Saving the original file")
+    raw_path = s.raw_dir / f"{sha[:16]}{suffix}"
     if path.resolve() != raw_path.resolve():
         shutil.copyfile(path, raw_path)
 
-    parsed = parse_document(raw_path, reparse=reparse)
-    parsed.filename = path.name  # keep the user-facing name, not the hashed copy
+    cached = (s.parsed_dir / f"{sha[:16]}.json").exists() and not reparse
+    report(
+        "Loading the cached Docling parse"
+        if cached
+        else "Parsing with Docling (layout, OCR, tables, figures); scans take minutes"
+    )
+    parsed = parse_document(raw_path, settings=s, reparse=reparse)
+    parsed.filename = name  # keep the user-facing name, not the hashed copy
+    report(f"Parsed {parsed.num_pages} pages into {len(parsed.chunks)} chunks")
 
     chunk_records: list[ChunkRecord] = []
     lc_docs: list[Document] = []
@@ -101,10 +124,12 @@ def ingest_file(
         ids.append(chunk_id)
 
     # Replace any previous version of this document in both stores.
+    report(f"Embedding {len(lc_docs)} chunks into Chroma")
     vector_store.delete_document(parsed.doc_id)
     if lc_docs:
         vector_store.add_chunks(lc_docs, ids)
 
+    report("Saving metadata to DuckDB")
     metadata.add_document(
         DocumentRecord(
             doc_id=parsed.doc_id,
@@ -136,7 +161,37 @@ def ingest_file(
     )
 
 
-def delete_document(doc_id: str, metadata: MetadataStore | None = None) -> None:
+def reindex_document(
+    doc_id: str,
+    metadata: MetadataStore | None = None,
+    reparse: bool = False,
+    settings: Settings | None = None,
+    progress: ProgressFn | None = None,
+) -> IngestResult:
+    """Re-index an already ingested document from its stored original file."""
     metadata = metadata or get_metadata_store()
+    doc = metadata.get_document(doc_id)
+    if doc is None:
+        raise ValueError(f"Unknown document: {doc_id}")
+    raw = Path(doc["raw_path"])
+    if not raw.exists():
+        raise FileNotFoundError(f"Original file is missing: {raw}")
+    return ingest_file(
+        raw, metadata, force=True, reparse=reparse, settings=settings,
+        progress=progress, display_name=doc["filename"],
+    )
+
+
+def delete_document(doc_id: str, metadata: MetadataStore | None = None) -> None:
+    """Remove a document from Chroma and DuckDB and delete its files in data/."""
+    s = get_settings()
+    metadata = metadata or get_metadata_store()
+    doc = metadata.get_document(doc_id)
     vector_store.delete_document(doc_id)
     metadata.delete_document(doc_id)
+    paths = [s.parsed_dir / f"{doc_id}.json", s.parsed_dir / f"{doc_id}.md"]
+    if doc and doc.get("raw_path"):
+        paths.append(Path(doc["raw_path"]))
+    for p in paths:
+        p.unlink(missing_ok=True)
+    shutil.rmtree(s.images_dir / doc_id, ignore_errors=True)

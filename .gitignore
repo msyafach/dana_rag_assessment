@@ -11,3 +11,4 @@ data/
 ingest.log
 .claude/
 docs/
+.playwright-mcp/
