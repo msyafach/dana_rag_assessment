@@ -25,8 +25,9 @@ between them while the app is running.
   of making something up.
 - **Understands follow-ups.** "What about the deadline?" gets rewritten into a
   full question using the chat history before searching.
-- **Lets you manage documents from the UI.** Upload, re-index and delete files
-  from the *Manage documents* menu in the sidebar, no terminal needed.
+- **Lets you manage documents from the UI.** The *Manage documents* page has
+  a drag-and-drop upload, live progress for each file, and a table of what's
+  indexed with Re-index and Delete buttons. No terminal needed.
 - **Keeps a record.** Documents, chunks (page, headings, type, image) and every
   question asked (answer, sources, model, latency) are stored in DuckDB.
 
@@ -68,7 +69,8 @@ The question-answering part is a small LangGraph graph (`src/rag/graph.py`):
 Where things live:
 
 ```
-app.py                  Chainlit app (both menus)
+app.py                  Chainlit app (the chat) and API mounting
+public/                 sidebar and the Manage documents page (plain JS/CSS)
 src/rag/
   config.py             settings, read from .env
   parsing.py            Docling conversion and chunking (text, tables, figures)
@@ -78,6 +80,7 @@ src/rag/
   providers.py          LLM and embedding setup (Ollama / Gemini / DeepSeek)
   graph.py              the LangGraph flow
   service.py            ask/stream API used by the UI and the CLI
+  manage_api.py         REST API for the Manage page (upload, jobs, re-index, delete)
 scripts/                ingest.py and ask.py for the command line
 tests/                  unit tests (no network or models needed)
 assets/diagrams/        the diagrams above (HTML source + PNG)
@@ -121,7 +124,8 @@ uv run pytest -v
 ```
 
 These check the DuckDB store, the graph's routing (with a fake LLM), the model
-setup, and re-indexing and deleting. They don't need Ollama or internet.
+setup, re-indexing and deleting, and the Manage page's API and job queue. They
+don't need Ollama or internet.
 
 ### Add a document
 
@@ -155,22 +159,31 @@ file.
 uv run chainlit run app.py -w
 ```
 
-Then open http://localhost:8000. The sidebar on the left has two menus:
-**Chat** and **Manage documents**. If you switch while a chat has messages,
-the app asks before clearing it.
+Then open http://localhost:8000. The sidebar on the left has two menus,
+**Chat** and **Manage documents**. Switching between them doesn't clear your
+chat.
 
-**Manage documents**: this is where you add and remove files.
+**Manage documents**: a normal page (not a chat) for adding and removing files.
 
-- Click **Upload documents** and pick one or more files (PDF, DOCX, PPTX,
-  HTML, Markdown or images, up to 100 MB each).
-- While it works, the *Tasks* panel shows each file's status, and each file
-  gets a small log of what's happening (parsing, embedding, saving).
-- The table lists what's indexed. Each document has a **Re-index** button
-  (quick, reuses the saved parse) and a **Delete** button (asks first, then
-  removes it from the index and deletes its files from `data/`).
-- The gear icon has a few ingestion options: re-index files that are already
-  in, run Docling again, describe figures with the vision model, and force
-  full-page OCR. They only apply to your current session.
+- Drop files on the upload box, or click it to browse. PDF, DOCX, PPTX, HTML,
+  Markdown and images are accepted, up to 100 MB each.
+- Each file becomes a job in the *Jobs* list with its status (Queued, Working,
+  Done, Failed) and a log you can expand. Files are processed one at a time,
+  and you can switch to Chat while they run.
+- The table lists what's indexed. **Re-index** is quick because it reuses the
+  saved parse. **Delete** asks you to confirm, then removes the document from
+  the index and deletes its files from `data/`.
+- *Ingestion options* (under the upload box) let you re-index files that are
+  already in, run Docling again, describe figures with the vision model, or
+  force full-page OCR.
+
+The page talks to a small REST API under `/rag-api` (see
+`src/rag/manage_api.py`), so you can script uploads too:
+
+```bash
+curl -F "files=@docs/dokumen-contoh.pdf" http://localhost:8000/rag-api/documents
+curl http://localhost:8000/rag-api/jobs
+```
 
 **Chat**: this is where you ask questions.
 

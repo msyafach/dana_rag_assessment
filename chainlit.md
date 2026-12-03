@@ -4,6 +4,5 @@ Ask questions about your documents. Answers are grounded in the indexed content 
 
 Use the sidebar on the left to switch between the two menus:
 
-- **Chat**: ask the indexed documents. You can also attach a file to any message to index it.
-- **Manage documents**: upload files to ingest them, see what is indexed, re-index or delete documents.
-- **Settings** (gear icon): in Chat, choose the LLM provider (Ollama, Gemini, DeepSeek), the model and the search scope; in Manage, set the ingestion options.
+- **Chat**: ask the indexed documents. You can also attach a file to any message to index it. The gear icon picks the LLM provider (Ollama, Gemini, DeepSeek), the model and the search scope.
+- **Manage documents**: upload files (drag and drop), follow their progress, re-index or delete documents.
