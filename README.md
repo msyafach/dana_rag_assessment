@@ -237,8 +237,11 @@ running the CLI ingest script (or just ingest through the UI).
 
 ### Good to know
 
-- **Changing the embedding model?** You'll need to re-index: delete `data/` and
-  ingest again. Vectors from different models don't mix.
+- **Changing the embedding model?** Vectors from different models don't mix
+  (e5-small makes 384-dim vectors, `gemini-embedding-001` 3072). Set a new
+  `CHROMA_COLLECTION` in `.env` (e.g. `documents_gemini`) next to the new
+  `EMBEDDING_PROVIDER`, restart, and click **Re-index** on each document. The
+  old collection stays, so switching back is just changing the two lines again.
 - **No vision model?** Set `DOCLING_PICTURE_DESCRIPTION=false`. Figures are then
   indexed by their caption and inner text only. When it's on, only figures
   bigger than 5% of the page are described, so logos and stamps are skipped.
