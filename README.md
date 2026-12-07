@@ -38,6 +38,8 @@ between them while the app is running.
 
 ### How it fits together
 
+![Architecture: Chainlit UI, LangGraph orchestrator, Docling, Chroma, DuckDB and the selectable LLM](assets/diagrams/architecture.png)
+
 You talk to Chainlit. When you upload a file, it goes through Docling; the
 original, the parsed JSON and the page/figure images are kept under `data/`,
 the chunk vectors go into Chroma, and the chunk details go into DuckDB. When
@@ -46,6 +48,8 @@ back, and the LLM writes an answer from them. The answer streams back to the
 chat along with its sources.
 
 The question-answering part is a small LangGraph graph (`src/rag/graph.py`):
+
+![LangGraph workflow: contextualize, retrieve, then generate or no_answer](assets/diagrams/langgraph-flow.png)
 
 | Step | What happens |
 |------|--------------|
@@ -85,6 +89,7 @@ src/rag/
   manage_api.py         REST API for the Manage page (upload, jobs, re-index, delete)
 scripts/                ingest.py and ask.py for the command line
 tests/                  unit tests (no network or models needed)
+assets/diagrams/        the diagrams above (HTML source + PNG)
 docs/                   put your own documents here (git-ignored)
 ```
 
