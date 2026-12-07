@@ -17,7 +17,7 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 import chainlit as cl  # noqa: E402
-from chainlit.input_widget import Select, TextInput  # noqa: E402
+from chainlit.input_widget import Select, Switch, TextInput  # noqa: E402
 from chainlit.server import app as fastapi_app  # noqa: E402
 
 from rag import manage_api  # noqa: E402
@@ -63,10 +63,12 @@ async def on_settings_update(settings: dict) -> None:
     cl.user_session.set("provider", settings.get("provider"))
     cl.user_session.set("model", (settings.get("model") or "").strip() or None)
     cl.user_session.set("document", settings.get("document") or ALL_DOCS)
+    cl.user_session.set("stream", bool(settings.get("stream", True)))
     await cl.Message(
         content=f"Settings updated: provider=`{settings.get('provider')}`, "
         f"model=`{(settings.get('model') or '').strip() or 'default'}`, "
-        f"scope=`{settings.get('document')}`."
+        f"scope=`{settings.get('document')}`, "
+        f"streaming {'on' if cl.user_session.get('stream') else 'off'}."
     ).send()
 
 
@@ -196,9 +198,19 @@ async def _send_ask_settings() -> None:
                 values=options,
                 initial_value=current if current in options else ALL_DOCS,
             ),
+            Switch(
+                id="stream",
+                label="Stream the answer (show it word by word as it's written)",
+                initial=_streaming(),
+            ),
         ]
     ).send()
     cl.user_session.set("provider", provider)
+
+
+def _streaming() -> bool:
+    stream = cl.user_session.get("stream")
+    return True if stream is None else bool(stream)
 
 
 async def _ask_start() -> None:
@@ -238,6 +250,7 @@ async def _answer(question: str) -> None:
         doc_ids = [doc_id] if doc_id else None
 
     turns: list[tuple[str, str]] = cl.user_session.get("history") or []
+    stream = _streaming()  # off: the answer appears in one go when it's done
     out = cl.Message(content="")
     final = None
     try:
@@ -264,7 +277,7 @@ async def _answer(question: str) -> None:
                         f"Found {found} passage{'s' if found != 1 else ''} that look relevant"
                         if found else "Didn't find anything relevant"
                     )
-                elif kind == "token":
+                elif kind == "token" and stream:
                     await out.stream_token(payload)
                 elif kind == "final":
                     final = payload

@@ -5,7 +5,9 @@
 
 * contextualize: rewrites a follow-up question into a standalone one using
   chat history (skipped when there is no history).
-* retrieve:      vector search in Chroma, enriched with DuckDB metadata.
+* retrieve:      hybrid search: vector search in Chroma plus BM25 keyword search
+                 (keyword_search.py), merged with Reciprocal Rank Fusion and
+                 enriched with DuckDB metadata.
 * generate:      grounded answer with numbered citations [1], [2], ...
 * no_answer:     fallback when nothing relevant was retrieved.
 """
@@ -21,9 +23,11 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langgraph.graph import END, START, StateGraph
 
-from . import vector_store
+from . import keyword_search, vector_store
 from .config import get_settings
 from .metadata_store import MetadataStore
+
+RRF_K = 60  # the usual Reciprocal Rank Fusion constant
 
 CONTEXTUALIZE_PROMPT = ChatPromptTemplate.from_messages(
     [
@@ -101,27 +105,26 @@ def build_graph(
 
     def retrieve(state: RAGState) -> RAGState:
         query = state["standalone_question"]
-        hits = vector_store.search(query, k=k, doc_ids=state.get("doc_ids"))
-        hits = [(d, score) for d, score in hits if score >= min_relevance]
-        meta = metadata.get_chunks([d.metadata["chunk_id"] for d, _ in hits])
-        sources = []
-        for doc, score in hits:
-            cid = doc.metadata["chunk_id"]
-            m = meta.get(cid, {})
-            sources.append(
-                {
-                    "chunk_id": cid,
-                    "doc_id": doc.metadata.get("doc_id"),
-                    "filename": m.get("filename") or doc.metadata.get("filename", "?"),
-                    "modality": m.get("modality") or doc.metadata.get("modality", "text"),
-                    "page_start": m.get("page_start") or doc.metadata.get("page_start"),
-                    "page_end": m.get("page_end") or doc.metadata.get("page_end"),
-                    "headings": _parse_headings(m.get("headings")),
-                    "image_path": m.get("image_path"),
-                    "text": m.get("text") or doc.page_content,
-                    "score": round(float(score), 4),
-                }
-            )
+        doc_ids = state.get("doc_ids")
+        n = max(k * 4, 20)  # candidates taken from each search before fusing
+
+        vector_hits = vector_store.search(query, k=n, doc_ids=doc_ids)
+        vector_hits = [(d, score) for d, score in vector_hits if score >= min_relevance]
+        keyword_hits = keyword_search.search(metadata, query, k=n, doc_ids=doc_ids)
+
+        docs = {d.metadata["chunk_id"]: d for d, _ in vector_hits}
+        fused = keyword_search.rrf(
+            [[d.metadata["chunk_id"] for d, _ in vector_hits], [cid for cid, _ in keyword_hits]],
+            k=RRF_K,
+        )[:k]
+        meta = metadata.get_chunks([cid for cid, _ in fused])
+        # Shown as "relevance": the RRF score scaled so 1.0 = ranked first by both searches.
+        best = 2 / (RRF_K + 1)
+        sources = [
+            _source(cid, meta.get(cid, {}), docs.get(cid), score / best)
+            for cid, score in fused
+            if cid in meta or cid in docs
+        ]
         return {"sources": sources, "steps": [f"retrieve:{len(sources)}"]}
 
     def route(state: RAGState) -> str:
@@ -135,7 +138,7 @@ def build_graph(
                 "question": state["question"],
             }
         )
-        content = msg.content if isinstance(msg.content, str) else _flatten(msg.content)
+        content = message_text(msg.content)
         answer = clean_citations(content.strip(), len(state["sources"]))
         return {"answer": answer, "steps": ["generate"]}
 
@@ -153,6 +156,22 @@ def build_graph(
     g.add_edge("generate", END)
     g.add_edge("no_answer", END)
     return g.compile()
+
+
+def _source(cid: str, m: dict[str, Any], doc: Any, score: float) -> dict[str, Any]:
+    dm = doc.metadata if doc is not None else {}
+    return {
+        "chunk_id": cid,
+        "doc_id": m.get("doc_id") or dm.get("doc_id"),
+        "filename": m.get("filename") or dm.get("filename", "?"),
+        "modality": m.get("modality") or dm.get("modality", "text"),
+        "page_start": m.get("page_start") or dm.get("page_start"),
+        "page_end": m.get("page_end") or dm.get("page_end"),
+        "headings": _parse_headings(m.get("headings")),
+        "image_path": m.get("image_path"),
+        "text": m.get("text") or (doc.page_content if doc is not None else ""),
+        "score": round(float(score), 4),
+    }
 
 
 def to_history(turns: list[tuple[str, str]], max_turns: int = 4) -> list[BaseMessage]:
@@ -185,10 +204,21 @@ def _parse_headings(raw: Any) -> list[str]:
         return []
 
 
-def _flatten(content: Any) -> str:
+def message_text(content: Any) -> str:
+    """The visible text of a message (chunk).
+
+    Ollama and DeepSeek send a plain string. Gemini sends a list of parts such as
+    [{"type": "text", "text": "..."}], which may also hold "thinking" parts that
+    must not be shown."""
+    if isinstance(content, str):
+        return content
     if isinstance(content, list):
-        return "".join(c.get("text", "") if isinstance(c, dict) else str(c) for c in content)
-    return str(content)
+        return "".join(
+            p if isinstance(p, str) else p.get("text", "")
+            for p in content
+            if isinstance(p, str) or (isinstance(p, dict) and p.get("type", "text") == "text")
+        )
+    return ""
 
 
-__all__ = ["build_graph", "to_history", "RAGState", "SystemMessage"]
+__all__ = ["build_graph", "message_text", "to_history", "RAGState", "SystemMessage"]

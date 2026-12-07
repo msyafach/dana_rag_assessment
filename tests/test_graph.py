@@ -62,3 +62,42 @@ def test_to_history_limits_turns():
 
 def test_clean_citations_drops_out_of_range():
     assert graph_mod.clean_citations("A [1][8]. B [3].", 3) == "A [1]. B [3]."
+
+
+
+def test_hybrid_retrieval_fuses_keyword_and_vector_hits(tmp_path, monkeypatch):
+    store = MetadataStore(tmp_path / "m.duckdb")
+    chunks = [
+        ChunkRecord("d1:0", "d1", 0, "text", 2, 3, ["Pasal 1"], "1. Pelayanan publik adalah ..."),
+        ChunkRecord("d1:1", "d1", 1, "text", 3, 4, ["Pasal 1"], "6. Pengelola pengaduan ..."),
+        ChunkRecord("d1:2", "d1", 2, "text", 9, 9, ["Pasal 10"], "Pengaduan dapat dilakukan ..."),
+    ]
+    store.add_document(
+        DocumentRecord("d1", "perpres.pdf", "sha", 14, 3, 0, 0, "docling", "hf", "r", "p"), chunks
+    )
+    # the vector search ranks Pasal 10 first and misses the first Pasal 1 chunk
+    monkeypatch.setattr(
+        graph_mod.vector_store,
+        "search",
+        lambda q, k, doc_ids=None: [
+            (Document("x", metadata={"chunk_id": "d1:2"}), 0.85),
+            (Document("x", metadata={"chunk_id": "d1:1"}), 0.80),
+        ],
+    )
+    g = graph_mod.build_graph(FakeListChatModel(responses=["ok [1]"]), store, k=3)
+    out = g.invoke({"question": "apa isi dari pasal 1", "history": [], "steps": []})
+    ids = [s["chunk_id"] for s in out["sources"]]
+    assert ids[0] == "d1:1"  # found by both searches
+    assert "d1:0" in ids  # found only by BM25, the vector search missed it
+    assert out["sources"][0]["headings"] == ["Pasal 1"]
+
+
+def test_message_text_handles_gemini_parts():
+    assert graph_mod.message_text("plain") == "plain"
+    parts = [
+        {"type": "thinking", "thinking": "hidden"},
+        {"type": "text", "text": "Isi Pasal 3 "},
+        {"type": "text", "text": "adalah ..."},
+    ]
+    assert graph_mod.message_text(parts) == "Isi Pasal 3 adalah ..."
+    assert graph_mod.message_text(None) == ""

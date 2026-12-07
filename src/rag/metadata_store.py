@@ -167,6 +167,18 @@ class MetadataStore:
         )
         return {r["chunk_id"]: r for r in rows}
 
+    def all_chunks(self) -> list[dict[str, Any]]:
+        """Every chunk's id, document, headings and text (for the BM25 index)."""
+        return self._query("SELECT chunk_id, doc_id, headings, text FROM chunks")
+
+    def chunks_version(self) -> tuple:
+        """Changes whenever a document is added, re-indexed or deleted."""
+        rows = self._query(
+            "SELECT COUNT(*) AS n, SUM(num_chunks) AS c, MAX(ingested_at) AS t FROM documents"
+        )
+        r = rows[0]
+        return (r["n"], r["c"], str(r["t"]))
+
     def chunk_stats(self) -> list[dict[str, Any]]:
         return self._query(
             "SELECT modality, COUNT(*) AS n FROM chunks GROUP BY modality ORDER BY n DESC"

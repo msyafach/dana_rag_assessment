@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
+from collections import defaultdict
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -152,6 +154,50 @@ def _label(item) -> str:
     return str(getattr(lbl, "value", lbl)).lower()
 
 
+_PAGE_NO = re.compile(r"^\W*(?:\d{1,4}\W*)?$")  # "2", "- 3 -", "\\", ".." ...
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"[^\w ]", "", text).strip().lower()
+
+
+def drop_running_headers(doc, min_pages: int = 3, max_len: int = 80, edge: int = 3) -> int:
+    """Move page furniture that the layout model put in the body to the furniture layer.
+
+    Scanned documents often repeat a letterhead on every page ("PRESIDEN REPUBLIK
+    INDONESIA") and Docling reads it as a section header. Left in, it starts a new
+    section on every page, so an article that runs across a page break is cut in
+    two and its continuation loses its real heading ("Pasal 1"). Stray page numbers
+    end up as body text too. Returns how many items were moved."""
+    from docling_core.types.doc import ContentLayer
+
+    # Only the first and last few items of each page (in reading order) can be
+    # furniture; repeated text in the middle of a page ("Cukup jelas.") is content.
+    by_page: dict[int, list] = defaultdict(list)
+    for it, _ in doc.iterate_items():
+        if getattr(it, "text", None) is not None and getattr(it, "prov", None):
+            if _label(it) not in ("title", "caption"):
+                by_page[_pages(it)[0]].append(it)
+    edges = [it for items in by_page.values() for it in items[:edge] + items[-edge:]]
+    edges = list({id(it): it for it in edges}.values())
+
+    pages_of: dict[str, set[int]] = defaultdict(set)
+    for it in edges:
+        key = _norm(it.text)
+        if key and len(it.text) <= max_len:
+            pages_of[key].update(_pages(it))
+    threshold = max(min_pages, len(doc.pages) // 4)
+    repeated = {k for k, pages in pages_of.items() if len(pages) >= threshold}
+
+    moved = 0
+    for it in edges:
+        text = it.text.strip()
+        if _PAGE_NO.match(text) or (len(text) <= max_len and _norm(text) in repeated):
+            it.content_layer = ContentLayer.FURNITURE
+            moved += 1
+    return moved
+
+
 def _picture_description(pic) -> str:
     """Docling stores VLM output either in `meta.description` (new) or annotations (old)."""
     meta = getattr(pic, "meta", None)
@@ -221,6 +267,9 @@ def _convert(path: Path, s: Settings):
 def _build(doc, doc_id: str, sha: str, filename: str, parsed_path: Path, s: Settings):
     img_dir = s.images_dir / doc_id
     img_dir.mkdir(parents=True, exist_ok=True)
+    moved = drop_running_headers(doc)
+    if moved:
+        log.info("Docling: moved %d running header/page-number item(s) out of the body", moved)
     markdown = doc.export_to_markdown()
     (s.parsed_dir / f"{doc_id}.md").write_text(markdown, encoding="utf-8")
 

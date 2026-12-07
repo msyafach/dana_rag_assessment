@@ -23,6 +23,11 @@ between them while the app is running.
   Click one in the UI to see the passage and a picture of the page, table or
   figure it came from. If the answer isn't in the documents, it says so instead
   of making something up.
+- **Finds exact references too.** Embeddings are good at meaning but can't
+  tell "Pasal 1" from "Pasal 10". So every question also runs a BM25 keyword
+  search (`src/rag/keyword_search.py`), and the two result lists are merged
+  with Reciprocal Rank Fusion. Words that show up in most chunks are left out
+  of the keyword search, so they can't push unrelated chunks up the list.
 - **Understands follow-ups.** "What about the deadline?" gets rewritten into a
   full question using the chat history before searching.
 - **Lets you manage documents from the UI.** The *Manage documents* page has
@@ -33,8 +38,6 @@ between them while the app is running.
 
 ### How it fits together
 
-![Architecture: Chainlit UI, LangGraph orchestrator, Docling, Chroma, DuckDB and the selectable LLM](assets/diagrams/architecture.png)
-
 You talk to Chainlit. When you upload a file, it goes through Docling; the
 original, the parsed JSON and the page/figure images are kept under `data/`,
 the chunk vectors go into Chroma, and the chunk details go into DuckDB. When
@@ -44,12 +47,10 @@ chat along with its sources.
 
 The question-answering part is a small LangGraph graph (`src/rag/graph.py`):
 
-![LangGraph workflow: contextualize, retrieve, then generate or no_answer](assets/diagrams/langgraph-flow.png)
-
 | Step | What happens |
 |------|--------------|
 | `contextualize` | Turns a follow-up into a standalone question. Skipped on the first message. |
-| `retrieve` | Finds the top matching chunks in Chroma (optionally within one document) and adds their details from DuckDB. |
+| `retrieve` | Runs two searches: a vector search in Chroma and a BM25 keyword search over the same chunks. The two rankings are merged with Reciprocal Rank Fusion, and the top chunks get their details from DuckDB. You can limit it to one document. |
 | `generate` | Answers using only those chunks, cites them as `[n]`, and replies in the language you asked in. |
 | `no_answer` | Used when nothing relevant was found. |
 
@@ -79,11 +80,11 @@ src/rag/
   metadata_store.py     DuckDB
   providers.py          LLM and embedding setup (Ollama / Gemini / DeepSeek)
   graph.py              the LangGraph flow
+  keyword_search.py     BM25 keyword search and Reciprocal Rank Fusion
   service.py            ask/stream API used by the UI and the CLI
   manage_api.py         REST API for the Manage page (upload, jobs, re-index, delete)
 scripts/                ingest.py and ask.py for the command line
 tests/                  unit tests (no network or models needed)
-assets/diagrams/        the diagrams above (HTML source + PNG)
 docs/                   put your own documents here (git-ignored)
 ```
 
@@ -191,8 +192,9 @@ curl http://localhost:8000/rag-api/jobs
 - Click a citation like `[1]` to see the passage and its page.
 - Try a follow-up like *"Bagaimana mekanismenya?"* to see the history-aware
   rewriting.
-- The gear icon lets you switch LLM provider or model, or limit the search to
-  one document.
+- The gear icon lets you switch LLM provider or model, limit the search to
+  one document, or turn off streaming (then the answer shows up in one go
+  when it's finished instead of word by word).
 - You can also attach a file to any message and it'll be indexed on the spot.
 
 ### Ask from the terminal

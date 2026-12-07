@@ -9,7 +9,7 @@ from typing import Any, AsyncIterator
 from langchain_core.messages import BaseMessage
 
 from .config import LLMProvider, get_settings
-from .graph import build_graph
+from .graph import build_graph, message_text
 from .ingest import get_metadata_store
 from .metadata_store import MetadataStore
 from .providers import default_model, get_llm
@@ -89,9 +89,10 @@ class RAGService:
         ):
             if mode == "messages":
                 msg, meta = chunk
-                if meta.get("langgraph_node") == "generate" and isinstance(msg.content, str):
-                    if msg.content:
-                        yield "token", msg.content
+                if meta.get("langgraph_node") == "generate":
+                    text = message_text(msg.content)
+                    if text:
+                        yield "token", text
             elif mode == "updates":
                 for node, update in chunk.items():
                     update = update or {}
