@@ -32,7 +32,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 960 600" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="langgraph-flow-title langgraph-flow-desc">
         <title id="langgraph-flow-title">Question answering graph</title>
-        <desc id="langgraph-flow-desc">The question is rewritten using chat history, relevant chunks are retrieved, and the graph either generates a cited answer or reports that the documents do not contain it.</desc>
+        <desc id="langgraph-flow-desc">The question is rewritten using chat history, relevant chunks are retrieved with a vector search and a BM25 keyword search merged by Reciprocal Rank Fusion, and the graph either generates a cited answer or reports that the documents do not contain it.</desc>
         <defs>
           <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="0.9" fill="rgba(45,49,66,0.10)"/></pattern>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
@@ -62,7 +62,7 @@
         <rect x="260" y="216" width="200" height="56" rx="6" fill="#f5f5f5"/>
         <rect x="260" y="216" width="200" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <text x="360.0" y="246.0" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">retrieve</text>
-        <text x="360.0" y="262.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Chroma top-k + DuckDB metadata</text>
+        <text x="360.0" y="262.0" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Chroma + BM25 → RRF + DuckDB</text>
         <polygon points="360,296 460,344 360,392 260,344" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
         <text x="360" y="348" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Context found?</text>
         <rect x="560" y="316" width="200" height="56" rx="6" fill="#f5f5f5"/>
